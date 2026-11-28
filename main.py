@@ -10,7 +10,7 @@ def procesar_moneda(m):
     df, fuente = data.velas_cerradas(m)
     P = engine.prep(df)
     try:
-        if m in config.MONEDAS:
+        if m in config.MONEDAS and "respiro" not in config.MODULOS_APAGADOS:
             import respiro; respiro.guardar(m, df)
     except Exception: log("respiro guardar ERROR (no afecta al Shadow):", traceback.format_exc()[-200:])
     try:
@@ -135,13 +135,13 @@ def ciclo_horario():
     if nuevas_alertas:
         tg.enviar("⚠️ SHADOW: sin datos de BingX en %d pasadas seguidas para:\n%s" % (config.ALERTA_FALLOS_SEGUIDOS, "\n".join(nuevas_alertas[:10])))
     try:
-        import respiro; respiro.actualizar(tg.enviar)
+        if "respiro" not in config.MODULOS_APAGADOS: import respiro; respiro.actualizar(tg.enviar)
     except Exception: log("respiro ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
     try:
-        import r12; r12.actualizar()
+        if "r12" not in config.MODULOS_APAGADOS: import r12; r12.actualizar()
     except Exception: log("r12 ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
     try:
-        import q5; q5.actualizar()
+        if "q5" not in config.MODULOS_APAGADOS: import q5; q5.actualizar()
     except Exception: log("q5 ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
     try:
         import tend; tend.actualizar()
@@ -150,7 +150,7 @@ def ciclo_horario():
         import tend_eb; tend_eb.actualizar(tg.enviar)
     except Exception: log("tend_eb ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
     try:
-        import explora; explora.actualizar(tg.enviar)
+        if "explora" not in config.MODULOS_APAGADOS: import explora; explora.actualizar(tg.enviar)
     except Exception: log("explora ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
     try:
         import deteccion; deteccion.actualizar(tg.enviar)
@@ -344,13 +344,10 @@ def resumen_diario():
             import franco; tg.enviar(franco.texto())
         except Exception: log("resumen franco ERROR:", traceback.format_exc()[-300:])
         try:
-            import respiro; tg.enviar(respiro.texto())
-            import r12; tg.enviar(r12.texto())
-            import q5; tg.enviar(q5.texto())
-            import tend; tg.enviar(tend.texto())
-            import tend_eb; tg.enviar(tend_eb.texto())
-            import explora; tg.enviar(explora.texto())
-            import liquid; tg.enviar(liquid.texto())
+            import importlib
+            for _mod in ("respiro", "r12", "q5", "tend", "tend_eb", "explora", "liquid"):
+                if _mod in config.MODULOS_APAGADOS: continue
+                tg.enviar(importlib.import_module(_mod).texto())
         except Exception: log("resumen respiro ERROR:", traceback.format_exc()[-300:])
         try:
             import deteccion; tg.enviar(deteccion.texto())

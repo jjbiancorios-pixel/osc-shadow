@@ -46,7 +46,7 @@ def texto_resumen(desde=None, titulo="Resumen"):
     return "\n".join(l).strip()
 
 def texto_abiertos():
-    ab = db.estados_abiertos()
+    ab = [x for x in db.estados_abiertos() if x[1] in config.CONFIGS]   # 28/11: sin las variantes apagadas
     if not ab: return "Sin ciclos abiertos."
     l = [f"📂 <b>Ciclos abiertos ({len(ab)})</b>"]
     for s, c, st in sorted(ab, key=lambda x: (x[1], x[0])):
