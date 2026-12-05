@@ -11,6 +11,11 @@ Reglas (todas las variantes):
   - Capital virtual 1.000 USDT por variante, con interés compuesto (capital marcado a mercado para el tamaño).
 Variantes: CVX_A (BTC, ETH; N=55; R=3%) · CVX_B (BTC, ETH; N=20/55/100, R=1% cada uno) · CVX_C (B + SOL, BNB, XRP, DOGE, ADA;
 las 5 altcoins solo si BTC hizo un máximo de cierre de 55 días en los últimos 20 días). Señales frenadas por filtro: se registran sin posición.
+Agregado 05/12 (claude/Spec_CONVEXO_Agregado_Dos_Stops_2026-12-05.md): cada variante corre 2 veces, 1.000 USDT cada una:
+  _H = stop revisado cada hora (regla original).
+  _X = híbrido: stop principal SOLO al cierre diario (cierre <= stop -> sale al cierre, 'stop_cierre') + stop de emergencia cada hora
+       en stop_emerg = stop - 2 x ATR de entrada ('emerg'; si la vela 1h abre debajo, 'emerg_hueco'). stop_emerg sube con stop.
+  Entradas, pirámide, tope, canal, costos y filtros idénticos en H y X: solo cambian las salidas.
 Datos: velas 1d de BingX (respaldo Binance spot), una vez por día después de las 00:05 UTC; velas 1h del Shadow (respiro.CACHE) para el stop.
 No reconstruye el pasado: arranca desde el último día cerrado. No usa claves, no opera. Todo error se registra y NO afecta al Shadow."""
 import io, csv, json, time, requests, pandas as pd
@@ -26,11 +31,13 @@ SALIDA_N = 10
 MAX_U = 4
 TOPE_X = 5.0
 ALTS = ("SOL", "BNB", "XRP", "DOGE", "ADA")
-VARIANTES = {
+BASES = {
     "CVX_A": dict(monedas=("BTC", "ETH"), subs=(55,), R=0.03),
     "CVX_B": dict(monedas=("BTC", "ETH"), subs=(20, 55, 100), R=0.01),
     "CVX_C": dict(monedas=("BTC", "ETH") + ALTS, subs=(20, 55, 100), R=0.01),
 }
+TIPOS = ("H", "X")
+VARIANTES = {f"{b}_{t}": dict(v, base=b, tipo=t) for b, v in BASES.items() for t in TIPOS}
 TODAS = ("BTC", "ETH") + ALTS
 HORA_MIN = (0, 5)
 
@@ -40,6 +47,13 @@ def init_tabla():
             fecha_ent TEXT, px_ent REAL, atr_ent REAL, cap_moneda REAL, unidades INTEGER, lotes TEXT, stop REAL, ult_add REAL,
             estado TEXT, fecha_sal TEXT, px_sal REAL, motivo TEXT, usdt REAL, pct REAL, costos REAL, funding REAL)""")
         c.execute("""CREATE TABLE IF NOT EXISTS cvx_eq(fecha TEXT, variante TEXT, eq REAL, PRIMARY KEY(fecha, variante))""")
+        for col in ("tipo_stop TEXT", "stop_emerg REAL"):
+            try: c.execute(f"ALTER TABLE cvx ADD COLUMN {col}")
+            except Exception: pass
+        # 05/12: las variantes del primer día (CVX_A/B/C) pasan a ser las de stop cada hora (_H)
+        for b in ("CVX_A", "CVX_B", "CVX_C"):
+            c.execute("UPDATE cvx SET variante=?, tipo_stop='H' WHERE variante=?", (b + "_H", b))
+            c.execute("UPDATE OR IGNORE cvx_eq SET variante=? WHERE variante=?", (b + "_H", b))
 
 # ---------------------------------------------------------------- datos (reemplazables en las pruebas)
 def _get(url, params):
@@ -102,12 +116,15 @@ def _stops_hora(con, H, desde, hasta):
         ini = max(pd.Timestamp(desde), pd.Timestamp(p["fecha_ent"]) + pd.Timedelta(days=1) - pd.Timedelta(hours=1)) if desde else pd.Timestamp(p["fecha_ent"]) + pd.Timedelta(days=1) - pd.Timedelta(hours=1)
         v = df[(df.index > ini) & (df.index <= pd.Timestamp(hasta))]
         fund = p["funding"] or 0
+        X = p.get("tipo_stop") == "X"
+        nivel = p["stop_emerg"] if X else p["stop"]
         for t, x in v.iterrows():
             fund += _qty(p) * float(x["c"]) * FUND_ANUAL / 8760
-            if float(x["l"]) <= p["stop"]:
-                hueco = float(x["o"]) < p["stop"]
+            if nivel is not None and float(x["l"]) <= nivel:
+                hueco = float(x["o"]) < nivel
                 p["funding"] = fund
-                _cerrar(con, p, str(t), float(x["o"]) if hueco else p["stop"], "hueco" if hueco else "stop")
+                mot = ("emerg_hueco" if hueco else "emerg") if X else ("hueco" if hueco else "stop")
+                _cerrar(con, p, str(t), float(x["o"]) if hueco else nivel, mot)
                 break
         else:
             con.execute("UPDATE cvx SET funding=? WHERE id=?", (fund, p["id"]))
@@ -127,6 +144,8 @@ def _dia(con, D, fecha):
         df = D.get(p["moneda"])
         if df is None or fecha not in df.index or str(fecha.date()) <= p["fecha_ent"][:10]: continue
         x = df.loc[fecha]; c = float(x["c"]); a = float(x["atr"])
+        if p.get("tipo_stop") == "X" and c <= p["stop"]:
+            _cerrar(con, p, fs, c, "stop_cierre"); continue
         if x["lo10"] == x["lo10"] and c < float(x["lo10"]):
             _cerrar(con, p, fs, c, "canal"); continue
         if p["unidades"] < MAX_U and c >= p["ult_add"] + a:
@@ -135,8 +154,10 @@ def _dia(con, D, fecha):
             noc = sum(_noc(o, c) for o in _abiertas(con, p["variante"]) if o["moneda"] == p["moneda"])
             if noc + q * c <= TOPE_X * cap_m:
                 p["lotes"].append([c, q])
-                con.execute("UPDATE cvx SET unidades=?, lotes=?, ult_add=?, stop=?, costos=? WHERE id=?",
-                            (p["unidades"] + 1, json.dumps(p["lotes"]), c, max(p["stop"], c - 2 * a), (p["costos"] or 0) + FEE * q * c, p["id"]))
+                st = max(p["stop"], c - 2 * a)
+                se = st - 2 * p["atr_ent"] if p.get("tipo_stop") == "X" else None
+                con.execute("UPDATE cvx SET unidades=?, lotes=?, ult_add=?, stop=?, stop_emerg=?, costos=? WHERE id=?",
+                            (p["unidades"] + 1, json.dumps(p["lotes"]), c, st, se, (p["costos"] or 0) + FEE * q * c, p["id"]))
     # b) entradas nuevas
     for vn, var in VARIANTES.items():
         cap = _capital(con, vn, precios); cap_m = cap / len(var["monedas"])
@@ -150,17 +171,18 @@ def _dia(con, D, fecha):
                 if (m, N) in ab or j < N: continue
                 if not c > float(df["c"].iloc[j - N:j].max()): continue
                 bloq = None if filtro200 else "filtro_btc200"
-                if bloq is None and vn == "CVX_C" and m in ALTS and not filtro55: bloq = "filtro_btc55"
+                if bloq is None and var["base"] == "CVX_C" and m in ALTS and not filtro55: bloq = "filtro_btc55"
                 q = var["R"] * cap_m / (2 * a)
                 if bloq is None:
                     noc = sum(_noc(o, c) for o in _abiertas(con, vn) if o["moneda"] == m)
                     if noc + q * c > TOPE_X * cap_m: bloq = "tope_5x"
                 if bloq:
-                    con.execute("INSERT INTO cvx(variante,moneda,n_sub,fecha_ent,px_ent,atr_ent,cap_moneda,unidades,lotes,estado,motivo) VALUES(?,?,?,?,?,?,?,0,'[]','bloqueada',?)",
-                                (vn, m, N, fs, c, a, cap_m, bloq))
+                    con.execute("INSERT INTO cvx(variante,moneda,n_sub,fecha_ent,px_ent,atr_ent,cap_moneda,unidades,lotes,estado,motivo,tipo_stop) VALUES(?,?,?,?,?,?,?,0,'[]','bloqueada',?,?)",
+                                (vn, m, N, fs, c, a, cap_m, bloq, var["tipo"]))
                     continue
-                con.execute("""INSERT INTO cvx(variante,moneda,n_sub,fecha_ent,px_ent,atr_ent,cap_moneda,unidades,lotes,stop,ult_add,estado,costos,funding)
-                               VALUES(?,?,?,?,?,?,?,1,?,?,?,'abierta',?,0)""", (vn, m, N, fs, c, a, cap_m, json.dumps([[c, q]]), c - 2 * a, c, FEE * q * c))
+                se = c - 4 * a if var["tipo"] == "X" else None          # stop_emerg = stop − 2 × ATR de entrada
+                con.execute("""INSERT INTO cvx(variante,moneda,n_sub,fecha_ent,px_ent,atr_ent,cap_moneda,unidades,lotes,stop,ult_add,estado,costos,funding,tipo_stop,stop_emerg)
+                               VALUES(?,?,?,?,?,?,?,1,?,?,?,'abierta',?,0,?,?)""", (vn, m, N, fs, c, a, cap_m, json.dumps([[c, q]]), c - 2 * a, c, FEE * q * c, var["tipo"], se))
                 ab.add((m, N))
     for vn in VARIANTES:
         con.execute("INSERT OR REPLACE INTO cvx_eq VALUES(?,?,?)", (fs, vn, _capital(con, vn, precios)))
@@ -181,6 +203,10 @@ def actualizar(enviar=lambda m: None, ahora=None):
             desde = _meta(con, "cvx_ult1h")
             _stops_hora(con, H, desde, ult_h)
             db_meta(con, "cvx_ult1h", str(ult_h))
+            if _meta(con, "cvx_inicio"):      # capital marcado a mercado con la última vela 1h (así /cvx y la peor caída están al día)
+                ph = {m: float(df["c"].iloc[-1]) for m, df in H.items() if df is not None and len(df)}
+                for vn in VARIANTES:
+                    con.execute("INSERT OR REPLACE INTO cvx_eq VALUES(?,?,?)", (str(pd.Timestamp(ult_h).date()), vn, _capital(con, vn, ph)))
     if (ahora.hour, ahora.minute) < HORA_MIN: return
     ayer = pd.Timestamp((ahora - timedelta(days=1)).date())
     with db._lock, db._con() as con:
@@ -207,39 +233,58 @@ def _filas():
         fil = _meta(c, "cvx_filtro"); ini = _meta(c, "cvx_inicio")
     return F, E, fil, ini
 
+def _stats(F, E, vn):
+    e = [x["eq"] for x in E if x["variante"] == vn]
+    cap = e[-1] if e else CAP0; pk = CAP0; dd = 0.0
+    for v in [CAP0] + e: pk = max(pk, v); dd = min(dd, v / pk - 1)
+    return cap, dd
+
+def _n(x): return f"{x:,.0f}".replace(",", ".")
+
 def texto():
     F, E, fil, ini = _filas()
     if not ini: return "🚀 CONVEXO: todavía sin datos (procesa una vez por día, después de las 00:05 UTC)."
-    l = [f"🚀 <b>CONVEXO</b> (tendencia diaria con pirámide, observación) · desde {ini}"]
+    l = [f"🚀 <b>CONVEXO</b> (tendencia diaria con pirámide, observación) · desde {ini}", "H = stop cada hora · X = stop al cierre diario + emergencia cada hora"]
     if fil:
         f200, f55, c, s = fil.split(",")
         l.append(("Filtro BTC/SMA200: ENCENDIDO" if f200 == "1" else "Filtro BTC/SMA200: APAGADO (BTC bajo su media de 200 días: no abre; normal en mercado bajista)")
-                 + f" · BTC {int(float(c)):,} / SMA200 {int(float(s)):,}" + (" · máx. 55 d reciente: sí" if f55 == "1" else ""))
+                 + f" · BTC {_n(float(c))} / SMA200 {_n(float(s))}" + (" · máx. 55 d reciente: sí" if f55 == "1" else ""))
+    l.append("")
+    for b in BASES:
+        p = []
+        for t in TIPOS:
+            cap, dd = _stats(F, E, f"{b}_{t}")
+            p.append(f"{t}: {_n(cap)} ({100 * (cap / CAP0 - 1):+.1f}%) caída {100 * dd:.0f}%")
+        l.append(f"<b>{b[-1]}</b>  " + " | ".join(p))
     for vn in VARIANTES:
-        e = [x["eq"] for x in E if x["variante"] == vn]
-        cap = e[-1] if e else CAP0; pk = CAP0; dd = 0.0
-        for v in [CAP0] + e: pk = max(pk, v); dd = min(dd, v / pk - 1)
         C = [x for x in F if x["variante"] == vn and x["estado"] == "cerrada"]
         A = [x for x in F if x["variante"] == vn and x["estado"] == "abierta"]
         B = [x for x in F if x["variante"] == vn and x["estado"] == "bloqueada"]
-        g = [x["usdt"] for x in C if x["usdt"] > 0]; p = [x["usdt"] for x in C if x["usdt"] <= 0]
-        ratio = (sum(g) / len(g)) / abs(sum(p) / len(p)) if g and p and sum(p) else None
-        l.append(f"\n<b>{vn}</b>: {cap:,.0f} USDT ({100 * (cap / CAP0 - 1):+.1f}%) · peor caída {100 * dd:.1f}%")
+        if not (C or A or B): continue
+        l.append(f"\n<b>{vn}</b>")
         if C:
+            g = [x["usdt"] for x in C if x["usdt"] > 0]; q = [x["usdt"] for x in C if x["usdt"] <= 0]
+            gm = sum(g) / len(g) if g else 0; pm = sum(q) / len(q) if q else 0
             mej = max(C, key=lambda x: x["usdt"])
-            l.append(f"Cerradas {len(C)} · aciertos {100 * len(g) / len(C):.0f}%" + (f" · ganancia media/pérdida media {ratio:.1f}" if ratio else "")
-                     + f" · mejor {mej['moneda']} {mej['usdt']:+.1f}")
+            l.append(f"Cerradas {len(C)} · aciertos {100 * len(g) / len(C):.0f}% · ganancia media {gm:+.1f} · pérdida media {pm:+.1f}"
+                     + (f" (ratio {gm / abs(pm):.1f})" if g and q and pm else "") + f" · mejor {mej['moneda']} {mej['usdt']:+.1f}")
         for x in A:
-            lot = json.loads(x["lotes"] or "[]")
-            l.append(f"  abierta {x['moneda']} N{x['n_sub']} · {x['unidades']} u. · entrada {x['px_ent']:g} · stop {x['stop']:g}")
+            l.append(f"  abierta {x['moneda']} N{x['n_sub']} · {x['unidades']} u. · entrada {x['px_ent']:g} · stop {x['stop']:g}"
+                     + (f" · emerg {x['stop_emerg']:g}" if x.get("stop_emerg") is not None else ""))
         if B: l.append(f"Señales frenadas por filtro: {len(B)}")
     return "\n".join(l)
 
-COLS = ["id", "variante", "moneda", "n_sub", "fecha_ent", "px_ent", "atr_ent", "cap_moneda", "unidades", "lotes", "stop", "ult_add",
-        "estado", "fecha_sal", "px_sal", "motivo", "usdt", "pct", "costos", "funding"]
+def texto_corto():
+    F, E, _, ini = _filas()
+    if not ini: return "🚀 CVX H vs X: sin datos todavía."
+    return "🚀 CVX H vs X: " + " · ".join(f"{b[-1]} " + "/".join(_n(_stats(F, E, f'{b}_{t}')[0]) for t in TIPOS) for b in BASES)
+
+COLS = ["id", "variante", "tipo_stop", "moneda", "n_sub", "fecha_ent", "px_ent", "atr_ent", "cap_moneda", "unidades", "lotes", "stop", "stop_emerg",
+        "ult_add", "estado", "fecha_sal", "px_sal", "motivo", "usdt", "pct", "costos", "funding"]
 
 def csv_todo():
-    F, E, _, _ = _filas(); buf = io.StringIO(); w = csv.writer(buf); w.writerow(COLS)
+    F, E, _, _ = _filas(); buf = io.StringIO(); w = csv.writer(buf)
+    w.writerow([c if c != "atr_ent" else "atr_entrada" for c in COLS])
     for x in F: w.writerow([x.get(k) for k in COLS])
     w.writerow([]); w.writerow(["fecha", "variante", "capital_mtm"])
     for x in E: w.writerow([x["fecha"], x["variante"], round(x["eq"], 2)])

@@ -146,12 +146,12 @@ def ciclo_horario():
     try:
         import tend; tend.actualizar()
     except Exception: log("tend ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
-    try:   # CONVEXO (05/12): tendencia diaria con pirámide, solo observación
-        import convexo; convexo.actualizar(tg.enviar)
-    except Exception as e: log(f"convexo ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
     try:
         import tend_eb; tend_eb.actualizar(tg.enviar)
     except Exception: log("tend_eb ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
+    try:   # CONVEXO (05/12): tendencia diaria con pirámide, stops H y X, solo observación
+        import convexo; convexo.actualizar(tg.enviar)
+    except Exception as e: log(f"convexo ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
     try:   # MERCADO (05/12): registro diario de funding 30 d, Fear & Greed y cierres; solo registro (después de CONVEXO)
         import mercado; mercado.actualizar(tg.enviar)
     except Exception as e: log(f"mercado ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
@@ -374,7 +374,7 @@ def resumen_diario():
             import eth_cartera; tg.enviar(eth_cartera.texto()); tg.enviar(eth_cartera.texto_btc())
         except Exception: log("resumen eth_cartera ERROR:", traceback.format_exc()[-300:])
         try:
-            import convexo; tg.enviar(convexo.texto())
+            import convexo; tg.enviar(convexo.texto_corto())
         except Exception: log("resumen convexo ERROR:", traceback.format_exc()[-300:])
         try:
             import mercado; tg.enviar(mercado.texto_corto())
