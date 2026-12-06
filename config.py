@@ -79,6 +79,10 @@ CONFIGS = {
     # J7 (15/11/2026): J con el SL del OSC REAL (8% del promedio tras la 6ª entrada) y bloqueo de largos nuevos desde BTC −7% del máx. 7d
     # (se libera recién a −6%). Prueba en vivo de la regla elegida en la simulación de 219 días; se compara contra el OSC REAL.
     "J7": dict(dict(BASE, sl_dist=8.0), nombre="J7 = J con SL 8% + sin largos si BTC -7% de máx. 7d", adx_th=25, rl=38, rs=62, dca=2.0, max_e=6, trail_x=1.0, **dict(BTC_PROT, btc_dd=7.0, btc_dd_rel=6.0)),
+    # J7T5 / J7T75 (06/12/2026, reunión, OK de Juanjo): J7 con trailing más corto (0,5 y 0,75 ATR en vez de 1). Sim 2022-2026: 1 ATR +183%,
+    # 0,75 ATR +194%, 0,5 ATR +216% (la sim con velas 1h favorece a los trailing cortos). Se comparan contra J7; decisión el 20/12.
+    "J7T5": dict(dict(BASE, sl_dist=8.0), nombre="J7T5 = J7 con trailing 0,5xATR", adx_th=25, rl=38, rs=62, dca=2.0, max_e=6, trail_x=0.5, **dict(BTC_PROT, btc_dd=7.0, btc_dd_rel=6.0)),
+    "J7T75": dict(dict(BASE, sl_dist=8.0), nombre="J7T75 = J7 con trailing 0,75xATR", adx_th=25, rl=38, rs=62, dca=2.0, max_e=6, trail_x=0.75, **dict(BTC_PROT, btc_dd=7.0, btc_dd_rel=6.0)),
     # JR (22/11/2026): J7 con reglas según el ESTADO de BTC (cierre diario anterior; alcista = BTC sobre su media de 50 días y +5% o más
     # en 30 días; bajista = bajo la media y −5% o más en 30 días; rango = el resto). Se compara contra J7 (control).
     # Bajista: sin largos y cortos con RSI 58 · Rango: largos con RSI 42 · Alcista: RSI largo 42 y ADX hasta 30.
