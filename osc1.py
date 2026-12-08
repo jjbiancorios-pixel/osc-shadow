@@ -113,7 +113,11 @@ class Cartera:
         sd = c["side"]; ent = c["ent"]; atr = P["atr"][j - 1]; tx = v["trail_x"]
         c["fund"] += len(ent) * c["m"] * LEV * FUND_ANUAL / 8760
         if c["trail"]:
-            if (sd == 1 and l[j] <= c["stop"]) or (sd == -1 and h[j] >= c["stop"]): return float(c["stop"]), "trail"
+            if (sd == 1 and l[j] <= c["stop"]) or (sd == -1 and h[j] >= c["stop"]):
+                # 08/12: el real mueve el stop del trailing al cierre de cada hora; si la vela abre pasándolo, sale a mercado (stop cruzado).
+                # El stop en el TP se coloca al instante del toque: ese nivel no tiene hueco.
+                hueco = c["stop"] != c["tp"] and ((sd == 1 and o[j] < c["stop"]) or (sd == -1 and o[j] > c["stop"]))
+                return float(o[j] if hueco else c["stop"]), "trail"
             c["peak"] = float(max(c["peak"], h[j]) if sd == 1 else min(c["peak"], l[j]))
             c["stop"] = float(max(c["tp"], c["peak"] - tx * atr) if sd == 1 else min(c["tp"], c["peak"] + tx * atr))
             return None
