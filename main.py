@@ -9,6 +9,9 @@ def log(*a): print(datetime.now(db.TZ_ARG).strftime("%d/%m %H:%M:%S"), *a, flush
 def procesar_moneda(m):
     df, fuente = data.velas_cerradas(m)
     P = engine.prep(df)
+    try:   # 08/12: OSC1 (cartera simulada) usa las mismas velas de esta pasada
+        import osc1; osc1.registrar(m, P)
+    except Exception: log("osc1 registrar ERROR (no afecta al Shadow):", traceback.format_exc()[-200:])
     try:
         if m in config.MONEDAS:   # 05/12: se guarda SIEMPRE (aunque el módulo respiro esté apagado): TEND, detector y CONVEXO usan estas velas
             import respiro; respiro.guardar(m, df)
@@ -94,6 +97,9 @@ def cargar_freno():
     except Exception: log("freno carga ERROR:", traceback.format_exc()[-200:])
 
 def ciclo_horario():
+    try:
+        import osc1; osc1.CACHE.clear()
+    except Exception: pass
     actualizar_btc(); cargar_freno()
     try:
         import estado_btc; estado_btc.actualizar(tg.enviar)
@@ -155,6 +161,12 @@ def ciclo_horario():
     try:   # MERCADO (05/12): registro diario de funding 30 d, Fear & Greed y cierres; solo registro (después de CONVEXO)
         import mercado; mercado.actualizar(tg.enviar)
     except Exception as e: log(f"mercado ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
+    try:   # OSC1 (08/12): OSC1, OSC1S, OSC1M y OSC1R como cartera con capital, tope, margen y frenos; solo observación
+        import osc1; osc1.actualizar(tg.enviar)
+    except Exception as e: log(f"osc1 ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
+    try:   # P2 (08/12): tendencia 4h BTC/ETH, P2_35 / P2_40 / P2_ORIG; solo observación
+        import p2; p2.actualizar(tg.enviar)
+    except Exception as e: log(f"p2 ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
     try:
         if "explora" not in config.MODULOS_APAGADOS: import explora; explora.actualizar(tg.enviar)
     except Exception: log("explora ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
@@ -277,6 +289,14 @@ def manejar(cmd):
         import convexo; return convexo.texto()
     if c == "/cvx_csv":
         import convexo; tg.enviar_archivo("convexo.csv", convexo.csv_todo(), "CONVEXO: posiciones, señales frenadas y capital diario por variante"); return "CSV de CONVEXO enviado."
+    if c == "/osc1":
+        import osc1; return osc1.texto()
+    if c == "/osc1_csv":
+        import osc1; tg.enviar_archivo("osc1.csv", osc1.csv_dias(), "OSC1: una fila por día y variante + ciclos con USDT"); return "CSV de OSC1 enviado."
+    if c == "/p2":
+        import p2; return p2.texto()
+    if c == "/p2_csv":
+        import p2; tg.enviar_archivo("p2.csv", p2.csv_todo(), "P2: operaciones y capital diario por variante"); return "CSV de P2 enviado."
     if c == "/mercado":
         import mercado; return mercado.texto()
     if c == "/mercado_csv":
@@ -324,7 +344,7 @@ def manejar(cmd):
     if c == "/velas_todas":
         threading.Thread(target=enviar_velas_todas, daemon=True).start()
         return "Armando el ZIP con las velas 1h de todas las monedas (tarda ~1 minuto)..."
-    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv"
+    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /p2 · /p2_csv"
     return None
 
 def texto_candidatas():
@@ -379,6 +399,12 @@ def resumen_diario():
         try:
             import mercado; tg.enviar(mercado.texto_corto())
         except Exception: log("resumen mercado ERROR:", traceback.format_exc()[-300:])
+        try:
+            import osc1; tg.enviar(osc1.texto_corto())
+        except Exception: log("resumen osc1 ERROR:", traceback.format_exc()[-300:])
+        try:
+            import p2; tg.enviar(p2.texto_corto())
+        except Exception: log("resumen p2 ERROR:", traceback.format_exc()[-300:])
         db.meta_set("resumen_enviado", hoy)
 
 def main():
