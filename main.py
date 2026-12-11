@@ -291,6 +291,10 @@ def manejar(cmd):
         import convexo; tg.enviar_archivo("convexo.csv", convexo.csv_todo(), "CONVEXO: posiciones, señales frenadas y capital diario por variante"); return "CSV de CONVEXO enviado."
     if c == "/osc1":
         import osc1; return osc1.texto()
+    if c == "/gemelo":
+        import osc1; return osc1.texto_gemelo()
+    if c == "/gemelo_reanudar":
+        import osc1; return osc1.reanudar_gemelo()
     if c == "/osc1_csv":
         import osc1; tg.enviar_archivo("osc1.csv", osc1.csv_dias(), "OSC1: una fila por día y variante + ciclos con USDT"); return "CSV de OSC1 enviado."
     if c == "/p2":
@@ -344,7 +348,7 @@ def manejar(cmd):
     if c == "/velas_todas":
         threading.Thread(target=enviar_velas_todas, daemon=True).start()
         return "Armando el ZIP con las velas 1h de todas las monedas (tarda ~1 minuto)..."
-    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /p2 · /p2_csv"
+    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv"
     return None
 
 def texto_candidatas():

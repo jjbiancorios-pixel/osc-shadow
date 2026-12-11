@@ -43,6 +43,12 @@ VARIANTES = {
     "OSC1M": dict(_COMUN, por_estado=_JR, trail_x=0.5, prot=PROT_JR, usa_stop=False, escalones=False, freno=None, monedas="todas", tope=12),
     "OSC1R": dict(_COMUN, por_estado=None, trail_x=1.0, prot=PROT_REAL, usa_stop=True, escalones=False, freno=0.06, monedas="real",
                   tope=10, tope_alza=12, aperturas_hora=2, impulso=0.5, emerg=12.0),
+    # 11/12 GEMELO calibrado del OSC REAL (opción B). Calibración 2/11-4/12 con las reglas de cada fecha: 768,0 contra 756,6 real (+1,5%),
+    # 17 ciclos de 6 entradas -190,4 contra -190,9, caída realizada -14,4 contra -13,5. Ver claude/Gemelo_Calibrado_OSC_2026-12-11.md.
+    # Reglas vigentes del real (6/12): SL 5% tras la 6ª, sin largos con BTC flojo, 72 h, cascada, freno de hondos, pausas, deslizamiento medido.
+    "GEMELO": dict(_COMUN, por_estado=None, trail_x=1.0, prot=PROT_REAL, usa_stop=True, escalones=False, freno=0.06, monedas="real",
+                   tope=10, tope_alza=12, aperturas_hora=2, impulso=0.5, emerg=12.0, fac_flojo=0.0, hondos=(3, 4),
+                   pausa_total=0.25, pausa_real=0.15, trail_k=1.0, slip_sl=0.45, slip_mkt=0.05, cap0=1939.25),
 }
 _STOP_BTC = dict(btc_stop_rel=0.8, btc_stop_dd=20.0, btc_stop_up=27.0, btc_stop_r24=7.5, btc_stop_r24_up=12.0)
 
@@ -76,7 +82,8 @@ def estado_btc(ctx, ts, var):
 
 # ================================================================ cartera
 def nuevo(var):
-    return dict(cap=CAP0, peak=CAP0, eq=CAP0, esc=0, dia=None, eq_dia=CAP0, freno_dia=None, n_frenos=0, casc={}, coins={},
+    k = float(var.get("cap0", CAP0))
+    return dict(cap=k, peak=k, eq=k, esc=0, dia=None, eq_dia=k, freno_dia=None, n_frenos=0, casc={}, coins={},
                 horas_stop=0, ult_ts=None, eventos=[])
 
 
@@ -143,7 +150,8 @@ class Cartera:
             if (sd == 1 and l[j] <= ep) or (sd == -1 and h[j] >= ep): return float(ep), "sl_emerg"
         if LEV * w1 <= -95: return None, "liq"
         if (sd == 1 and h[j] >= c["tp"]) or (sd == -1 and l[j] <= c["tp"]):
-            if (sd == 1 and cl[j] > c["tp"]) or (sd == -1 and cl[j] < c["tp"]):
+            kk = v.get("trail_k", 0.0) * atr
+            if not v.get("tp_fijo") and ((sd == 1 and cl[j] > c["tp"] + kk) or (sd == -1 and cl[j] < c["tp"] - kk)):
                 c.update(trail=True, peak=float(cl[j]))
                 c["stop"] = float(max(c["tp"], c["peak"] - tx * atr) if sd == 1 else min(c["tp"], c["peak"] + tx * atr))
                 return None
@@ -152,6 +160,8 @@ class Cartera:
 
     def _cerrar(self, m, c, ts, ex, res):
         n = len(c["ent"]); sd = c["side"]
+        sl_slip = self.v.get("slip_sl", 0.0) if res in ("sl", "sl_emerg") else self.v.get("slip_mkt", 0.0) if res in ("tiempo", "corte_cascada", "trail") else 0.0
+        if ex is not None: ex = ex * (1 - sd * sl_slip / 100)
         pct = -100.0 if res == "liq" else _pnl_pct(c["ent"], ex, sd)
         usdt = pct / 100 * n * c["m"] - (0.0 if res == "liq" else c["fund"])
         self.s["cap"] += usdt
@@ -186,7 +196,7 @@ class Cartera:
         for m, c in list(s["coins"].items()):
             if c["fase"] != "open" or m not in J or c["trail"]: continue
             px = precios[m]
-            if (t_cierre - pd.Timestamp(c["t0"])) / pd.Timedelta(hours=1) >= TIEMPO_H:
+            if (t_cierre - pd.Timestamp(c["t0"])) / pd.Timedelta(hours=1) >= TIEMPO_H and c["t0"] >= v.get("tiempo_desde", ""):
                 self._cerrar(m, c, ts, px, "tiempo"); cerro.add(m); continue
             if len(c["ent"]) >= CASCADA_ENT and self._casc_vigente(c["side"], t_cierre):
                 self._cerrar(m, c, ts, px, "corte_cascada"); cerro.add(m)
@@ -214,6 +224,13 @@ class Cartera:
         bs_any = estado_btc(ctx, ts, v)
         if v["usa_stop"] and bs_any == "stop": s["horas_stop"] += 1
         if s["freno_dia"] == dia: return eq
+        # pausas del real (25/11-28/11: 18% del total; desde 28/11: 25% del total o 15% del realizado). Se levantan a mano (/reanudar).
+        s["cap_pk"] = max(s.get("cap_pk", s["cap"]), s["cap"])
+        if not s.get("pausado"):
+            if v.get("pausa_total") and dd <= -v["pausa_total"]: s["pausado"] = f"total {100*dd:.1f}%"
+            elif v.get("pausa_real") and s["cap"] < s["cap_pk"] * (1 - v["pausa_real"]): s["pausado"] = f"realizado {100*(s['cap']/s['cap_pk']-1):.1f}%"
+            if s.get("pausado"): self._ev(t_cierre, "pausa", s["pausado"])
+        if s.get("pausado"): return eq
         cands = []
         for m, j in J.items():
             c = s["coins"].get(m) or {"fase": "idle"}
@@ -229,6 +246,7 @@ class Cartera:
             if n_ab >= tope: break
             if v.get("aperturas_hora") and abiertas >= v["aperturas_hora"]: break
             mm = mpct * eq
+            if side == 1 and v.get("fac_flojo", 0.0) > 0 and estado_btc(ctx, ts, v) == "sin_largos": mm *= v["fac_flojo"]
             if _margen_usado(s) + mm > MAX_MARGEN * eq: break
             s["coins"][m] = dict(fase="pending", side=side, m=mm, ent=[], fund=0.0, trail=False)
             abiertas += 1
@@ -244,8 +262,12 @@ class Cartera:
         bs = estado_btc(ctx, ts, v)
         if bs == "stop": return 0
         side = 0
-        if r <= rl and largos and bs != "sin_largos": side = 1
+        fac = v.get("fac_flojo", 0.0)
+        if r <= rl and largos and (bs != "sin_largos" or fac > 0): side = 1
         elif r >= rs and cortos: side = -1
+        if side == 1 and v.get("hondos"):
+            N, E = v["hondos"]
+            if sum(1 for c in self.s["coins"].values() if c["fase"] == "open" and c["side"] == 1 and len(c["ent"]) >= E) >= N: return 0
         if side and v.get("impulso") and j >= 15:
             h, l, c = P["h"], P["l"], P["c"]
             tr = [max(h[k] - l[k], abs(h[k] - c[k - 1]), abs(l[k] - c[k - 1])) for k in range(j - 13, j + 1)]
@@ -334,7 +356,7 @@ def texto():
         if not s: continue
         ini = pd.Timestamp(s.get("inicio") or s["ult_ts"]); fin = pd.Timestamp(s["ult_ts"]) + pd.Timedelta(hours=1)
         dias = max((fin - ini).total_seconds() / 86400, 1 / 24)
-        g = (s["eq"] / CAP0) ** (1 / dias) - 1
+        k0 = float(var.get("cap0", CAP0)); g = (s["eq"] / k0) ** (1 / dias) - 1
         dmax = min([d["caida"] for d in D if d["variante"] == vn] + [100 * (s["eq"] / s["peak"] - 1)])
         filas = [d for d in D if d["variante"] == vn]
         hoy = filas[-1]["pct_dia"] if filas else 0.0; ayer = filas[-2]["pct_dia"] if len(filas) > 1 else None
@@ -342,12 +364,13 @@ def texto():
         w = sum(1 for c in cs if c["usdt"] > 0); sl = sum(1 for c in cs if c["res"] in ("sl", "sl_emerg", "liq"))
         t72 = sum(1 for c in cs if c["res"] == "tiempo"); cc = sum(1 for c in cs if c["res"] == "corte_cascada")
         ab = sum(1 for c in s["coins"].values() if c.get("fase") in ("open", "pending"))
-        l.append(f"\n<b>{vn}</b> capital {s['eq']:.0f} ({100*(s['eq']/CAP0-1):+.1f}%) · {100*g:+.2f}%/día · hoy {hoy:+.2f}%"
+        l.append(f"\n<b>{vn}</b> capital {s['eq']:.0f} ({100*(s['eq']/k0-1):+.1f}%) · {100*g:+.2f}%/día · hoy {hoy:+.2f}%"
                  + (f" · ayer {ayer:+.2f}%" if ayer is not None else "") + f" · caída máx {dmax:.1f}%")
         l.append(f"ciclos {n} · ganados {100*w/n if n else 0:.0f}% · SL {sl} · 72 h {t72} · cascada {cc} · abiertos {ab}"
                  + (f" · escalón {100*ESCALONES[s['esc']]:g}%" if var["escalones"] else " · margen 1%")
                  + (f" · frenos {s['n_frenos']}" if var["freno"] else "")
-                 + (f" · horas en stop BTC {s['horas_stop']}" if var["usa_stop"] else ""))
+                 + (f" · horas en stop BTC {s['horas_stop']}" if var["usa_stop"] else "")
+                 + (f" · ⛔ PAUSADO ({s['pausado']}): /gemelo_reanudar" if s.get("pausado") else ""))
     return "\n".join(l)
 
 def texto_corto():
@@ -355,11 +378,40 @@ def texto_corto():
     for vn in VARIANTES:
         s = _st_get(vn)
         if not s: continue
+        k0 = float(VARIANTES[vn].get("cap0", CAP0))
         filas = [d for d in D if d["variante"] == vn]
         ini = pd.Timestamp(s.get("inicio") or s["ult_ts"]); dias = max((pd.Timestamp(s["ult_ts"]) + pd.Timedelta(hours=1) - ini).total_seconds() / 86400, 1 / 24)
-        g = (s["eq"] / CAP0) ** (1 / dias) - 1
+        g = (s["eq"] / k0) ** (1 / dias) - 1
         out.append(f"{vn} hoy {filas[-1]['pct_dia'] if filas else 0:+.2f}% · {100*g:+.2f}%/día · caída {100*(s['eq']/s['peak']-1):.1f}%")
     return "🧪 OSC1: " + (" | ".join(out) if out else "sin datos")
+
+def texto_gemelo():
+    """Solo el GEMELO: capital, % desde el arranque, caída, ciclos por resultado y por cantidad de entradas."""
+    C, D = _filas(); s = _st_get("GEMELO"); var = VARIANTES["GEMELO"]
+    if not s: return "🧪 GEMELO: todavía sin datos (arranca en la próxima vela)."
+    k0 = float(var["cap0"]); cs = [c for c in C if c["variante"] == "GEMELO"]
+    filas = [d for d in D if d["variante"] == "GEMELO"]; dmax = min([d["caida"] for d in filas] + [100 * (s["eq"] / s["peak"] - 1)])
+    l = [f"🧪 <b>GEMELO del OSC REAL</b> (desde {str(s.get('inicio',''))[:16]} UTC, capital inicial {k0:.2f})",
+         f"Capital {s['eq']:.2f} ({100*(s['eq']/k0-1):+.2f}%) · realizado {s['cap']:.2f} · caída máx {dmax:.1f}%"
+         + (f" · ⛔ PAUSADO ({s['pausado']})" if s.get("pausado") else "")]
+    if cs:
+        n = len(cs); w = sum(1 for c in cs if c["usdt"] > 0)
+        l.append(f"Ciclos {n} · ganados {100*w/n:.0f}% · USDT {sum(c['usdt'] for c in cs):+.2f}")
+        for k in range(1, 7):
+            x = [c for c in cs if c["n_ent"] == k]
+            if x: l.append(f"  {k} entr.: {len(x)} · {sum(c['usdt'] for c in x):+.2f}")
+        res = {}
+        for c in cs: res[c["res"]] = res.get(c["res"], 0) + 1
+        l.append("Salidas: " + ", ".join(f"{k} {v}" for k, v in sorted(res.items())))
+    ab = [(m, c) for m, c in s["coins"].items() if c.get("fase") == "open"]
+    l.append(f"Abiertos {len(ab)}" + (": " + ", ".join(f"{m} {'L' if c['side']==1 else 'C'}{len(c['ent'])}" for m, c in ab) if ab else ""))
+    return "\n".join(l)
+
+def reanudar_gemelo():
+    s = _st_get("GEMELO")
+    if not s or not s.get("pausado"): return "El GEMELO no está pausado."
+    s["pausado"] = False; s["peak"] = s["eq"]; s["cap_pk"] = s["cap"]; _st_set("GEMELO", s)
+    return "GEMELO reanudado (como /reanudar en el real)."
 
 def csv_dias():
     C, D = _filas(); b = io.StringIO(); w = csv.writer(b)
