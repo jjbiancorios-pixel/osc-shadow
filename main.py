@@ -292,7 +292,7 @@ def manejar(cmd):
     if c == "/osc1":
         import osc1; return osc1.texto()
     if c == "/gemelo":
-        import osc1; return osc1.texto_gemelo()
+        import osc1; return osc1.texto_gemelo("GEMELO") + "\n\n" + osc1.texto_gemelo("GEMELO_SHOCK")
     if c == "/gemelo_reanudar":
         import osc1; return osc1.reanudar_gemelo()
     if c == "/osc1_csv":

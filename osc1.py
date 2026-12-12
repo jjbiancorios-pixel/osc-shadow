@@ -50,6 +50,9 @@ VARIANTES = {
                    tope=10, tope_alza=12, aperturas_hora=2, impulso=0.5, emerg=12.0, fac_flojo=0.0, hondos=(3, 4),
                    pausa_total=0.25, pausa_real=0.15, trail_k=1.0, slip_sl=0.45, slip_mkt=0.05, cap0=1939.25),
 }
+# 11/12 #18: gemelo + freno por shock de BTC (>=4% en 4 h -> 12 h sin aperturas ni DCA de ese lado; simétrico).
+# Histórico 2024-2026 con el gemelo: +989% / caída -37,6% contra +909% / -39,9%; -1,3% de ciclos. Ver claude/Frenos_Cola_2024_con_Gemelo_2026-12-11.md
+VARIANTES["GEMELO_SHOCK"] = dict(VARIANTES["GEMELO"], shock=0.04, shock_h=12)
 _STOP_BTC = dict(btc_stop_rel=0.8, btc_stop_dd=20.0, btc_stop_up=27.0, btc_stop_r24=7.5, btc_stop_r24_up=12.0)
 
 CACHE = {}     # moneda -> P (engine.prep) de la pasada actual; lo llena main.procesar_moneda
@@ -109,6 +112,9 @@ class Cartera:
         self.n = nombre; self.v = VARIANTES[nombre]; self.s = s or nuevo(self.v)
         self.cerrados = []; self.eventos = []
 
+    def _shock(self, sd):
+        x = self.s.get("shock", {}).get(str(sd))
+        return bool(x) and getattr(self, "_t", None) is not None and self._t < pd.Timestamp(x)
     def _ev(self, ts, tipo, det): self.eventos.append((str(ts), tipo, det))
 
     # ---- un ciclo abierto en la vela j
@@ -132,6 +138,7 @@ class Cartera:
         while len(ent) < v["max_e"]:
             lvl = ent[-1] - sd * v["dca"] * atr
             if not ((sd == 1 and l[j] <= lvl) or (sd == -1 and h[j] >= lvl)): break
+            if self._shock(sd): break   # #18: sin DCA de ese lado durante el shock de BTC
             if _margen_usado(self.s) + c["m"] > MAX_MARGEN * eq:
                 if not c.get("aviso_margen"): c["aviso_margen"] = 1; self._ev(P["idx"][j], "dca_sin_margen", f"{m} entrada {len(ent)+1} sin margen (80%)")
                 break
@@ -178,6 +185,20 @@ class Cartera:
     # ---- una hora completa
     def paso_hora(self, ts, Pd, ctx, alza):
         s = self.s; v = self.v; t_cierre = pd.Timestamp(ts) + pd.Timedelta(hours=1)
+        self._t = pd.Timestamp(ts)
+        if v.get("shock") and "BTC" in Pd:   # #18: BTC se mueve >= shock en 4 h (velas ya cerradas)
+            jb = Pd["BTC"]["pos"].get(str(ts))
+            if jb is not None and jb >= 5:
+                cb = Pd["BTC"]["c"]; r4 = float(cb[jb - 1]) / float(cb[jb - 5]) - 1
+                hasta = str(pd.Timestamp(ts) + pd.Timedelta(hours=v.get("shock_h", 12)))
+                sh = s.setdefault("shock", {})
+                if r4 <= -v["shock"]:
+                    if not self._shock(1): self._ev(ts, "shock_btc", f"largos frenados {100*r4:+.1f}% en 4 h hasta {hasta[:16]}")
+                    sh["1"] = hasta
+                if r4 >= v["shock"]:
+                    if not self._shock(-1): self._ev(ts, "shock_btc", f"cortos frenados {100*r4:+.1f}% en 4 h hasta {hasta[:16]}")
+                    sh["-1"] = hasta
+            if self._shock(1) or self._shock(-1): s["horas_shock"] = s.get("horas_shock", 0) + 1
         J = {m: P["pos"].get(str(ts)) for m, P in Pd.items()}
         J = {m: j for m, j in J.items() if j is not None and j >= 1}
         precios = {m: float(Pd[m]["c"][j]) for m, j in J.items()}
@@ -268,6 +289,7 @@ class Cartera:
         if side == 1 and v.get("hondos"):
             N, E = v["hondos"]
             if sum(1 for c in self.s["coins"].values() if c["fase"] == "open" and c["side"] == 1 and len(c["ent"]) >= E) >= N: return 0
+        if side and self._shock(side): return 0   # #18: sin aperturas de ese lado durante el shock
         if side and v.get("impulso") and j >= 15:
             h, l, c = P["h"], P["l"], P["c"]
             tr = [max(h[k] - l[k], abs(h[k] - c[k - 1]), abs(l[k] - c[k - 1])) for k in range(j - 13, j + 1)]
@@ -385,15 +407,16 @@ def texto_corto():
         out.append(f"{vn} hoy {filas[-1]['pct_dia'] if filas else 0:+.2f}% · {100*g:+.2f}%/día · caída {100*(s['eq']/s['peak']-1):.1f}%")
     return "🧪 OSC1: " + (" | ".join(out) if out else "sin datos")
 
-def texto_gemelo():
-    """Solo el GEMELO: capital, % desde el arranque, caída, ciclos por resultado y por cantidad de entradas."""
-    C, D = _filas(); s = _st_get("GEMELO"); var = VARIANTES["GEMELO"]
-    if not s: return "🧪 GEMELO: todavía sin datos (arranca en la próxima vela)."
-    k0 = float(var["cap0"]); cs = [c for c in C if c["variante"] == "GEMELO"]
-    filas = [d for d in D if d["variante"] == "GEMELO"]; dmax = min([d["caida"] for d in filas] + [100 * (s["eq"] / s["peak"] - 1)])
-    l = [f"🧪 <b>GEMELO del OSC REAL</b> (desde {str(s.get('inicio',''))[:16]} UTC, capital inicial {k0:.2f})",
+def texto_gemelo(vn="GEMELO"):
+    """GEMELO (o GEMELO_SHOCK): capital, % desde el arranque, caída, ciclos por resultado y por cantidad de entradas."""
+    C, D = _filas(); s = _st_get(vn); var = VARIANTES[vn]
+    if not s: return f"🧪 {vn}: todavía sin datos (arranca en la próxima vela)."
+    k0 = float(var["cap0"]); cs = [c for c in C if c["variante"] == vn]
+    filas = [d for d in D if d["variante"] == vn]; dmax = min([d["caida"] for d in filas] + [100 * (s["eq"] / s["peak"] - 1)])
+    l = [f"🧪 <b>{vn}</b>" + (" del OSC REAL" if vn == "GEMELO" else " (gemelo + freno shock BTC 4%/4 h)") + f" (desde {str(s.get('inicio',''))[:16]} UTC, capital inicial {k0:.2f})",
          f"Capital {s['eq']:.2f} ({100*(s['eq']/k0-1):+.2f}%) · realizado {s['cap']:.2f} · caída máx {dmax:.1f}%"
-         + (f" · ⛔ PAUSADO ({s['pausado']})" if s.get("pausado") else "")]
+         + (f" · ⛔ PAUSADO ({s['pausado']})" if s.get("pausado") else "")
+         + (f" · horas con shock {s.get('horas_shock', 0)}" if var.get("shock") else "")]
     if cs:
         n = len(cs); w = sum(1 for c in cs if c["usdt"] > 0)
         l.append(f"Ciclos {n} · ganados {100*w/n:.0f}% · USDT {sum(c['usdt'] for c in cs):+.2f}")
@@ -408,10 +431,12 @@ def texto_gemelo():
     return "\n".join(l)
 
 def reanudar_gemelo():
-    s = _st_get("GEMELO")
-    if not s or not s.get("pausado"): return "El GEMELO no está pausado."
-    s["pausado"] = False; s["peak"] = s["eq"]; s["cap_pk"] = s["cap"]; _st_set("GEMELO", s)
-    return "GEMELO reanudado (como /reanudar en el real)."
+    out = []
+    for vn in ("GEMELO", "GEMELO_SHOCK"):
+        s = _st_get(vn)
+        if s and s.get("pausado"):
+            s["pausado"] = False; s["peak"] = s["eq"]; s["cap_pk"] = s["cap"]; _st_set(vn, s); out.append(vn)
+    return ("Reanudado: " + ", ".join(out) + " (como /reanudar en el real).") if out else "Ningún gemelo está pausado."
 
 def csv_dias():
     C, D = _filas(); b = io.StringIO(); w = csv.writer(b)
