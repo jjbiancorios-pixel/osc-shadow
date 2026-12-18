@@ -12,6 +12,9 @@ def procesar_moneda(m):
     try:   # 08/12: OSC1 (cartera simulada) usa las mismas velas de esta pasada
         import osc1; osc1.registrar(m, P)
     except Exception: log("osc1 registrar ERROR (no afecta al Shadow):", traceback.format_exc()[-200:])
+    try:   # 18/12: PISTA B usa las velas 1h de todas las monedas (MONEDAS y CANDIDATAS)
+        import pistab; pistab.registrar(m, df)
+    except Exception: log("pistab registrar ERROR (no afecta al Shadow):", traceback.format_exc()[-200:])
     try:
         if m in config.MONEDAS:   # 05/12: se guarda SIEMPRE (aunque el módulo respiro esté apagado): TEND, detector y CONVEXO usan estas velas
             import respiro; respiro.guardar(m, df)
@@ -167,6 +170,9 @@ def ciclo_horario():
     try:   # P2 (08/12): tendencia 4h BTC/ETH, P2_35 / P2_40 / P2_ORIG; solo observación
         import p2; p2.actualizar(tg.enviar)
     except Exception as e: log(f"p2 ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
+    try:   # PISTA B (18/12, OK de Juanjo): vender rebotes con BTC -10% en 30 d, 4h, cartera de 10 cupos y 20 controles; solo observación
+        import pistab; pistab.actualizar(tg.enviar)
+    except Exception as e: log(f"pistab ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
     try:
         if "explora" not in config.MODULOS_APAGADOS: import explora; explora.actualizar(tg.enviar)
     except Exception: log("explora ERROR (no afecta al Shadow):", traceback.format_exc()[-300:])
@@ -301,6 +307,10 @@ def manejar(cmd):
         import p2; return p2.texto()
     if c == "/p2_csv":
         import p2; tg.enviar_archivo("p2.csv", p2.csv_todo(), "P2: operaciones y capital diario por variante"); return "CSV de P2 enviado."
+    if c == "/pistab":
+        import pistab; return pistab.texto()
+    if c == "/pistab_csv":
+        import pistab; tg.enviar_archivo("pistab.csv", pistab.csv_todo(), "PISTA B: operaciones (con controles y funding) y capital diario"); return "CSV de PISTA B enviado."
     if c == "/mercado":
         import mercado; return mercado.texto()
     if c == "/mercado_csv":
@@ -348,7 +358,7 @@ def manejar(cmd):
     if c == "/velas_todas":
         threading.Thread(target=enviar_velas_todas, daemon=True).start()
         return "Armando el ZIP con las velas 1h de todas las monedas (tarda ~1 minuto)..."
-    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv"
+    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv · /pistab · /pistab_csv"
     return None
 
 def texto_candidatas():
@@ -409,6 +419,9 @@ def resumen_diario():
         try:
             import p2; tg.enviar(p2.texto_corto())
         except Exception: log("resumen p2 ERROR:", traceback.format_exc()[-300:])
+        try:
+            import pistab; tg.enviar(pistab.texto_corto())
+        except Exception: log("resumen pistab ERROR:", traceback.format_exc()[-300:])
         db.meta_set("resumen_enviado", hoy)
 
 def main():
