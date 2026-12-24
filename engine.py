@@ -1,6 +1,7 @@
 """engine.py — motor del ciclo de oscilación/DCA. Port EXACTO de bt/osc.py (cycle_sim), pero con estado,
 para procesar vela cerrada por vela cerrada. Sin I/O."""
-import numpy as np, pandas as pd
+import numpy as np
+import config, pandas as pd
 
 def adx_series(h, l, c, p=14):
     up = h.diff(); dn = -l.diff()
@@ -146,7 +147,8 @@ def paso(st, P, j, cfg, L_flujo=5):
         if st.get('trail'):
             # TP con trailing: vela posterior al disparo, orden adverso primero (igual que bt/osc4.py trail=1)
             if (sd == 1 and l[j] <= st['stop']) or (sd == -1 and h[j] >= st['stop']):
-                cyc = dict(side=sd, ini=st['t0'], fin=str(P['idx'][j]), ent=list(ent), n_ent=len(ent), salida=float(_eff_exit(st, ent, float(st['stop']), sd, cfg['fee'])),
+                sx = float(st['stop']) * (1 - sd * getattr(config, "SLIP_STOP_PCT", 0.0) / 100)   # 24/12: deslizamiento real en stops
+                cyc = dict(side=sd, ini=st['t0'], fin=str(P['idx'][j]), ent=list(ent), n_ent=len(ent), salida=float(_eff_exit(st, ent, sx, sd, cfg['fee'])),
                            res='trail', mae1=st['mae1'], L=st.get('L'))
                 st.update(fase='idle', side=0, ent=[], t0=None, mae1=0.0, tp=None, trail=False, peak=None, stop=None, L=None, parc=None, bej={})
                 return cyc
@@ -176,6 +178,7 @@ def paso(st, P, j, cfg, L_flujo=5):
                 # Realismo (igual que el bot real, 7/11/2026): si el stop ya estaba CRUZADO al llenarse la última entrada (stop por encima del precio
                 # de esa entrada en largos / por debajo en cortos), el real cierra a mercado ~en el precio de esa entrada (stop_cruzado), no en el del stop.
                 if cfg.get('sl_real', True) and changed and ((sd == 1 and slp >= ent[-1]) or (sd == -1 and slp <= ent[-1])): ex = float(ent[-1])
+                ex = ex * (1 - sd * getattr(config, "SLIP_STOP_PCT", 0.0) / 100)   # 24/12: deslizamiento real en el SL
         L_c = st.get('L') or L_flujo
         if res is None and L_c * w1 <= -95: res = 'liq'
         # --- Cierre a equilibrio (configs JE*/JP*): be_from = nº de entradas desde el que se activa; be_frac = fracción que se cierra
@@ -200,8 +203,13 @@ def paso(st, P, j, cfg, L_flujo=5):
                         st['bej']['total'] = j   # el cierre total posterior no puede ocurrir en la misma vela
                     else:
                         ex, res = bep, 'be'
-        if res is None and ((sd == 1 and h[j] >= st['tp']) or (sd == -1 and l[j] <= st['tp'])):
-            if tx and ((sd == 1 and P['c'][j] > st['tp']) or (sd == -1 and P['c'][j] < st['tp'])):
+        # 24/12/2026 (medición realista en 1 h, OK de Juanjo): (1) no se toca el TP en la vela en que hubo recompra (DCA): dentro de la hora
+        # no se sabe si el precio volvió al TP después de la recompra (contra órdenes reales: 2 casos reales contra 28 del motor viejo).
+        # (2) el trailing arranca solo si la hora cierra TRAIL_K_ATR × ATR más allá del TP; si no, sale en el TP (modelo calibrado del 11/12).
+        tp_ok = not (changed and getattr(config, "TP_NO_EN_VELA_DCA", True))
+        kk = getattr(config, "TRAIL_K_ATR", 1.0) * atr if tx else 0.0
+        if res is None and tp_ok and ((sd == 1 and h[j] >= st['tp']) or (sd == -1 and l[j] <= st['tp'])):
+            if tx and ((sd == 1 and P['c'][j] > st['tp'] + kk) or (sd == -1 and P['c'][j] < st['tp'] - kk)):
                 # cerró más allá del TP: no se cierra, se activa el trailing (stop nunca por debajo del TP)
                 st.update(trail=True, peak=float(P['c'][j]))
                 st['stop'] = float(max(st['tp'], st['peak'] - tx * atr) if sd == 1 else min(st['tp'], st['peak'] + tx * atr))

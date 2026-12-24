@@ -20,7 +20,7 @@ No reconstruye el pasado. Todo error se registra y NO afecta al Shadow."""
 import io, csv, json
 import numpy as np, pandas as pd
 from datetime import timezone, timedelta
-import engine
+import engine, config
 
 CAP0 = 1000.0
 LEV = 6.0
@@ -156,6 +156,8 @@ class Cartera:
             ep = ap * (1 - sd * v["emerg"] / 100)
             if (sd == 1 and l[j] <= ep) or (sd == -1 and h[j] >= ep): return float(ep), "sl_emerg"
         if LEV * w1 <= -95: return None, "liq"
+        # 24/12/2026 (medición realista): sin TP en la vela de la recompra (igual que engine.py; config.TP_NO_EN_VELA_DCA)
+        if changed and getattr(config, "TP_NO_EN_VELA_DCA", True): return None
         if (sd == 1 and h[j] >= c["tp"]) or (sd == -1 and l[j] <= c["tp"]):
             kk = v.get("trail_k", 0.0) * atr
             if not v.get("tp_fijo") and ((sd == 1 and cl[j] > c["tp"] + kk) or (sd == -1 and cl[j] < c["tp"] - kk)):

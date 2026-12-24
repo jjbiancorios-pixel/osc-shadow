@@ -155,6 +155,11 @@ def _db():
 def init_tabla():
     db = _db()
     with db._lock, db._con() as c:
+        # 24/12: si quedó la tabla de la primera versión (una sola variante, sin columna "variante"), se rehace: eran solo horas de datos
+        cols = [r[1] for r in c.execute("PRAGMA table_info(ev_eq)").fetchall()]
+        if cols and "variante" not in cols:
+            c.execute("DROP TABLE ev_eq"); c.execute("DROP TABLE IF EXISTS ev_ops")
+            c.execute("DELETE FROM meta WHERE k IN ('ev_st','ev_ult1h','ev_dia','ev_inicio')")
         c.execute("""CREATE TABLE IF NOT EXISTS ev_ops(id INTEGER PRIMARY KEY AUTOINCREMENT, variante TEXT, pata TEXT, moneda TEXT, lado TEXT,
             fecha_ent TEXT, detalle TEXT, fecha_sal TEXT, px_sal REAL, motivo TEXT, usdt REAL, costos REAL, funding REAL)""")
         c.execute("""CREATE TABLE IF NOT EXISTS ev_eq(fecha TEXT, variante TEXT, eq REAL, mvrv_btc REAL, mvrv_eth REAL, fund30_btc REAL,

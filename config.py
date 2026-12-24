@@ -115,3 +115,12 @@ ALERTA_FALLOS_SEGUIDOS = 2           # aviso por Telegram solo si una moneda fal
 def configs_de(m):
     """Configs que corren para una moneda: las candidatas solo JC; las 40 de siempre, todas menos JC."""
     return {k: v for k, v in CONFIGS.items() if (k == "JC") == (m in CANDIDATAS) and m not in v.get("excluir", ()) and ("solo" not in v or m in v["solo"])}
+
+#
+# 24/12/2026 (OK de Juanjo): MEDICIÓN REALISTA en velas de 1 h para el OSC y sus variantes (engine.py) y el GEMELO (osc1.py).
+# TP_NO_EN_VELA_DCA: no se cuenta el TP en la misma vela en que hubo una recompra. TRAIL_K_ATR: el trailing arranca solo si la hora
+# cierra ese múltiplo del ATR más allá del TP (si no, sale en el TP). Los resultados desde este cambio se ven con /resumen_r.
+TP_NO_EN_VELA_DCA = True
+TRAIL_K_ATR = 1.0
+# SLIP_STOP_PCT: deslizamiento en las salidas por stop (SL y trailing), regla común del 8–9/12 (el TP límite sin costo extra).
+SLIP_STOP_PCT = 0.05

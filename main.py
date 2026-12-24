@@ -247,6 +247,9 @@ def manejar(cmd):
         d = None
         if len(p) > 1 and p[1].isdigit(): d = str(datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=int(p[1])))
         return reporte.texto_resumen(d, f"últimos {p[1]} días" if d else "acumulado")
+    if c == "/resumen_r":   # 24/12: solo los ciclos cerrados desde que rige la medición realista
+        d = db.meta_get("realista_desde")
+        return reporte.texto_resumen(d, f"medición realista desde {d[:16] if d else '-'} UTC")
     if c == "/abiertos": return reporte.texto_abiertos()
     if c == "/csv": tg.enviar_archivo("ciclos_shadow.csv", reporte.csv_ciclos(), "Ciclos cerrados"); return "CSV enviado."
     if c == "/mstrx":
@@ -365,7 +368,7 @@ def manejar(cmd):
     if c == "/velas_todas":
         threading.Thread(target=enviar_velas_todas, daemon=True).start()
         return "Armando el ZIP con las velas 1h de todas las monedas (tarda ~1 minuto)..."
-    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv · /pistab · /pistab_csv · /ev · /ev_csv"
+    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv · /pistab · /pistab_csv · /ev · /ev_csv · /resumen_r"
     return None
 
 def texto_candidatas():
@@ -436,6 +439,8 @@ def resumen_diario():
 
 def main():
     db.init()
+    if not db.meta_get("realista_desde"):   # 24/12: inicio de la medición realista (TP_NO_EN_VELA_DCA / TRAIL_K_ATR)
+        db.meta_set("realista_desde", str(datetime.now(timezone.utc).replace(tzinfo=None)))
     log("Bot Oscilación SHADOW arrancando. DB:", config.DB_PATH)
     try:
         if "liquid" not in config.MODULOS_APAGADOS:   # 23/12/2026: apagada por decisión de Juanjo
