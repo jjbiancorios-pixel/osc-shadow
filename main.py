@@ -170,6 +170,9 @@ def ciclo_horario():
     try:   # P2 (08/12): tendencia 4h BTC/ETH, P2_35 / P2_40 / P2_ORIG; solo observación
         import p2; p2.actualizar(tg.enviar)
     except Exception as e: log(f"p2 ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
+    try:   # EVENTOS (24/12, pedido de Juanjo): P2-35 + PISO + FUND30 sobre 1.000 virtuales; solo observación
+        import eventos; eventos.actualizar(tg.enviar)
+    except Exception as e: log(f"eventos ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
     try:   # PISTA B (18/12, OK de Juanjo): vender rebotes con BTC -10% en 30 d, 4h, cartera de 10 cupos y 20 controles; solo observación
         import pistab; pistab.actualizar(tg.enviar)
     except Exception as e: log(f"pistab ERROR (no afecta al Shadow): {e}", traceback.format_exc()[-300:])
@@ -303,6 +306,10 @@ def manejar(cmd):
         import osc1; return osc1.reanudar_gemelo()
     if c == "/osc1_csv":
         import osc1; tg.enviar_archivo("osc1.csv", osc1.csv_dias(), "OSC1: una fila por día y variante + ciclos con USDT"); return "CSV de OSC1 enviado."
+    if c == "/ev":
+        import eventos; return eventos.texto()
+    if c == "/ev_csv":
+        import eventos; tg.enviar_archivo("eventos.csv", eventos.csv_todo(), "EVENTOS: operaciones por pata y capital diario"); return "CSV de EVENTOS enviado."
     if c == "/p2":
         import p2; return p2.texto()
     if c == "/p2_csv":
@@ -358,7 +365,7 @@ def manejar(cmd):
     if c == "/velas_todas":
         threading.Thread(target=enviar_velas_todas, daemon=True).start()
         return "Armando el ZIP con las velas 1h de todas las monedas (tarda ~1 minuto)..."
-    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv · /pistab · /pistab_csv"
+    if c == "/ayuda": return "/velas [moneda] · /velas_todas · /velas_huellas · /velas_rey · /liq [moneda] · /liq_csv · /velas_hist MONEDA AAAA-MM-DD [días] · /eth · /btc · /cand · /cand_csv · /resumen [días] · /abiertos · /csv · /mstrx · /mstrx_csv · /mstrx_res · /mstrx_ciclos · /patrones · /fr · /fr_abiertos · /fr_csv · /resp · /resp_csv · /r12 · /r12_csv · /q5 · /q5_csv · /tend · /tend_csv · /expl · /expl_csv · /op · /det · /det_csv · /maker · /maker_csv · /regimen [todas] · /regimen_csv · /miedo · /miedo_hist [BTC|ETH] · /miedo_csv · /estado_btc · /tend_eb · /tend_eb_csv · /cvx · /cvx_csv · /mercado · /mercado_csv · /osc1 · /osc1_csv · /gemelo · /gemelo_reanudar · /p2 · /p2_csv · /pistab · /pistab_csv · /ev · /ev_csv"
     return None
 
 def texto_candidatas():
@@ -420,6 +427,9 @@ def resumen_diario():
             import p2; tg.enviar(p2.texto_corto())
         except Exception: log("resumen p2 ERROR:", traceback.format_exc()[-300:])
         try:
+            import eventos; tg.enviar(eventos.texto_corto())
+        except Exception: log("resumen eventos ERROR:", traceback.format_exc()[-300:])
+        try:
             import pistab; tg.enviar(pistab.texto_corto())
         except Exception: log("resumen pistab ERROR:", traceback.format_exc()[-300:])
         db.meta_set("resumen_enviado", hoy)
@@ -428,7 +438,8 @@ def main():
     db.init()
     log("Bot Oscilación SHADOW arrancando. DB:", config.DB_PATH)
     try:
-        import liquid; liquid.arrancar(log)
+        if "liquid" not in config.MODULOS_APAGADOS:   # 23/12/2026: apagada por decisión de Juanjo
+            import liquid; liquid.arrancar(log)
     except Exception: log("liquid ERROR al arrancar (no afecta al Shadow):", traceback.format_exc()[-300:])
     ok, fallos, errores = ciclo_horario()
     tg.enviar(f"🧪 <b>Bot Oscilación SHADOW</b> arrancó (sin dinero, sin órdenes).\nMonedas leídas: {ok}/{len(config.MONEDAS)}. Candidatas (solo observación, config JC): {len(config.CANDIDATAS)} monedas en prueba, /cand para verlas.\nConfigs: A–K en paralelo (D = B + trailing; E y F = fix22 con apalancamiento variable por ATR%; G y H = F con otra salida; I, J y K = B, D y G + protección por BTC; JF = J + freno (2 SL en 24h → pausa 24h); JT = J con piso de TP 0,40%; JX = J sin las 6 monedas con más SL; JZ = freno + TP 0,40% + sin esas 6 monedas; JS = J con SL 1,5%; JE5/JE6/JP5/JP4/JQ = J + cierre a equilibrio total o parcial según la entrada; JN7/JN8 = J con 7 u 8 entradas; BT1/BT2 = bot nuevo de BTC (Binance) en seguimiento virtual, comando /btc; BX = referencia del Bot BingX en ETH (alimenta /eth: cartera virtual 50/50 vs regla EMA200); JM15/JM20 = J con tope de 15 y 20 ciclos simultáneos (el reporte ahora usa tope 10 como el real); todas en observación).\n"

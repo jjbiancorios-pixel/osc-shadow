@@ -99,7 +99,7 @@ CONFIGS = {
 APAGADAS = ("JE5", "JE6", "JP4", "JP5", "JQ", "JN8", "JD", "JS", "JM15", "JF", "JX", "JZ", "A", "F", "G")
 CONFIGS_APAGADAS = {k: CONFIGS.pop(k) for k in APAGADAS if k in CONFIGS}
 # Módulos aparte apagados (dejan de calcular; los comandos /resp, /r12, /q5, /expl siguen mostrando la historia)
-MODULOS_APAGADOS = {"respiro", "r12", "q5", "explora"}
+MODULOS_APAGADOS = {"respiro", "r12", "q5", "explora", "liquid"}   # 23/12/2026 (Juanjo): grabadora de liquidaciones apagada; lo grabado sigue en /liq_csv
 L_FLUJO = 5            # apalancamiento con el que se simula el flujo (liquidación a -95% de margen)
 L_REPORTE = (3, 5)     # apalancamientos para los que se informa el PnL
 F_MARGEN = 0.01        # 1% del capital como margen por entrada (para el reporte de cartera)
