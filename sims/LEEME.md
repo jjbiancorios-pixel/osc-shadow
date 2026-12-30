@@ -34,6 +34,11 @@ main.py no importa nada de esta carpeta: no cambia el Shadow ni el real. Sin cla
 - **escaner.py + escaner_monedas.txt:** escáner de rupturas en ~330 futuros (27/12). `python3 escaner.py bajar` y `python3 escaner.py medir`.
   Resultados: claude/Escaner_Rupturas_Binance_2026-12-27.md. Reproducido el 28/12 (largo −0,192%, corto +0,009% por operación).
 
+## Programador, 29/12/2026
+- **piso_placebo.py:** réplica del placebo de PISO (buzón 94/95). `python3 piso_placebo.py`. No pasa la vara (percentil 86 y 71).
+- **mezclas.py:** mezclas EV_MITAD/EV (dos subcuentas, rebalanceo semanal), EV_75 y EV_MITAD_SIN_PISO con las 3 pruebas. `python3 mezclas.py`.
+- **objdia.py:** objetivo diario "cerrar todo y reiniciar" sobre sim5 (claude/OSC_Objetivo_Diario_Cerrar_Todo_2026-12-29.md).
+
 ## Reglas para sumar un simulador
 1. Un archivo por simulador, con un docstring que diga qué modela y contra qué se calibró.
 2. Rutas relativas a esta carpeta; datos en datos/ (no se suben).
